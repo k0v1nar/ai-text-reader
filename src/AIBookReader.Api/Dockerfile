@@ -4,9 +4,9 @@ WORKDIR /src
 COPY ["Directory.Build.props", "."]
 COPY ["src/AIBookReader.Domain/AIBookReader.Domain.csproj", "src/AIBookReader.Domain/"]
 COPY ["src/AIBookReader.Contracts/AIBookReader.Contracts.csproj", "src/AIBookReader.Contracts/"]
+COPY ["src/AIBookReader.Contracts.Http/AIBookReader.Contracts.Http.csproj", "src/AIBookReader.Contracts.Http/"]
 COPY ["src/AIBookReader.Application/AIBookReader.Application.csproj", "src/AIBookReader.Application/"]
 COPY ["src/AIBookReader.Infrastructure/AIBookReader.Infrastructure.csproj", "src/AIBookReader.Infrastructure/"]
-COPY ["src/AIBookReader.ServiceDefaults/AIBookReader.ServiceDefaults.csproj", "src/AIBookReader.ServiceDefaults/"]
 COPY ["src/AIBookReader.Api/AIBookReader.Api.csproj", "src/AIBookReader.Api/"]
 RUN dotnet restore "src/AIBookReader.Api/AIBookReader.Api.csproj"
 
