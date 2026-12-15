@@ -1,0 +1,131 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject AuthState Auth
+@inject NavigationManager Nav
+@inject SignalRService Hub
+@inject ILogger<MainLayout> Log
+
+@if (!Auth.IsLoaded)
+{
+    <div class="flex min-h-screen items-center justify-center">
+        <p class="text-gray-500">Загрузка...</p>
+    </div>
+}
+else
+{
+    <div class="flex min-h-screen bg-gray-50">
+        <aside class="flex w-64 flex-col border-r border-gray-200 bg-white px-4 py-6">
+            <h2 class="mb-6 flex items-center gap-2 text-lg font-bold text-gray-900">
+                <span class="text-2xl">📚</span> AI Book Reader
+            </h2>
+
+            @if (Auth.IsAuthenticated)
+            {
+                <div class="mb-4 rounded-lg bg-gray-50 px-3 py-2">
+                    <div class="text-sm font-medium text-gray-900">@Auth.Username</div>
+                    <div class="text-xs text-gray-500">@Auth.Role</div>
+                </div>
+
+                <nav class="flex flex-1 flex-col gap-1">
+                    <NavLink class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100"
+                             ActiveClass="bg-blue-50 text-blue-700"
+                             href="/books" Match="NavLinkMatch.Prefix">Книги</NavLink>
+                    @if (Auth.IsAdmin)
+                    {
+                        <NavLink class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100"
+                                 ActiveClass="bg-blue-50 text-blue-700"
+                                 href="/import" Match="NavLinkMatch.Prefix">Импорт</NavLink>
+                        <NavLink class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100"
+                                 ActiveClass="bg-blue-50 text-blue-700"
+                                 href="/queue" Match="NavLinkMatch.Prefix">Очередь</NavLink>
+                        <NavLink class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100"
+                                 ActiveClass="bg-blue-50 text-blue-700"
+                                 href="/users" Match="NavLinkMatch.Prefix">Пользователи</NavLink>
+                        <NavLink class="rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100"
+                                 ActiveClass="bg-blue-50 text-blue-700"
+                                 href="/audit" Match="NavLinkMatch.Prefix">Аудит</NavLink>
+                    }
+                </nav>
+
+                <button class="mt-auto rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+                        @onclick="Logout">
+                    Выйти
+                </button>
+            }
+            else
+            {
+                <p class="text-sm text-gray-500">Войдите, чтобы продолжить</p>
+            }
+        </aside>
+
+        <main class="flex-1 overflow-x-auto px-6 py-8">
+            <div class="mx-auto max-w-7xl">
+                @Body
+            </div>
+        </main>
+    </div>
+}
+
+@code {
+    private bool _hubStarted;
+
+    protected override void OnInitialized()
+    {
+        Auth.Changed += OnAuthChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        if (!Auth.IsLoaded)
+        {
+            await Auth.LoadAsync();
+            StateHasChanged();
+            return;
+        }
+
+        await EnsureHubAsync();
+    }
+
+    private void OnAuthChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (Auth.IsAuthenticated && !_hubStarted)
+                await EnsureHubAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task EnsureHubAsync()
+    {
+        if (_hubStarted) return;
+        _hubStarted = true;
+
+        try
+        {
+            await Hub.ConnectAsync();
+            if (Auth.IsAdmin)
+                await Hub.JoinAdminQueueAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning(ex, "SignalR setup failed in MainLayout");
+            _hubStarted = false;
+        }
+    }
+
+    private async Task Logout()
+    {
+        await Hub.DisconnectAsync();
+        _hubStarted = false;
+        await Auth.ClearAsync();
+        Nav.NavigateTo("/login");
+    }
+
+    public void Dispose()
+    {
+        Auth.Changed -= OnAuthChanged;
+    }
+}

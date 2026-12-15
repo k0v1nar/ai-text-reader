@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.db
+*.db-shm
+*.db-wal
+.idea/
+.env
+*.apk
+*.aab
+*.keystore
+.DS_Store
+Thumbs.db

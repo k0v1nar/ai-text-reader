@@ -1,0 +1,119 @@
+﻿@page "/books/{BookId:guid}/read/{ChapterId:guid}"
+@inject ApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+@if (!Auth.IsAuthenticated)
+{
+    <p class="text-gray-500">Требуется вход...</p>
+}
+else if (_loading)
+{
+    <div class="card p-8 text-center text-gray-500">Загрузка главы...</div>
+}
+else if (_chapter is null)
+{
+    <div class="error-box">@(_error ?? "Глава не найдена.")</div>
+    <a href="@($"/books/{BookId}")" class="link mt-4 inline-block">← К книге</a>
+}
+else
+{
+    <div class="mb-4 flex flex-wrap items-center gap-4">
+        <a href="@($"/books/{BookId}")" class="link text-sm">← К книге</a>
+        <span class="text-sm text-gray-500">
+            Глава @_chapter.Number@(_chapter.Title is not null ? $" · {_chapter.Title}" : "")
+            · @_chapter.CharCount симв.
+        </span>
+    </div>
+
+    <div class="mb-4 flex flex-wrap items-center gap-2">
+        <button class="btn-secondary btn-sm @(_viewMode == ViewMode.Original ? "!bg-blue-600 !text-white" : "")"
+                @onclick="() => _viewMode = ViewMode.Original">
+            Оригинал
+        </button>
+        <button class="btn-secondary btn-sm @(_viewMode == ViewMode.Translation ? "!bg-blue-600 !text-white" : "")"
+                @onclick="() => _viewMode = ViewMode.Translation"
+                disabled="@(!HasTranslation)">
+            Перевод
+        </button>
+        @if (!HasTranslation)
+        {
+            <span class="text-xs text-gray-500">
+                @(_translation is null ? "Перевод ещё не запрашивался" : $"Статус перевода: {_translation.Status}")
+            </span>
+        }
+    </div>
+
+    <div class="card p-6">
+        @if (_viewMode == ViewMode.Translation && HasTranslation)
+        {
+            <pre class="whitespace-pre-wrap font-serif text-base leading-relaxed text-gray-800">@_translation!.TranslatedText</pre>
+        }
+        else
+        {
+            <pre class="whitespace-pre-wrap font-serif text-base leading-relaxed text-gray-800">@_chapter.OriginalText</pre>
+        }
+    </div>
+
+    <div class="mt-6 flex items-center gap-3">
+        <button class="btn-secondary btn-sm" @onclick="GoPrev" disabled="@(_prevChapterId is null)">← Предыдущая</button>
+        <button class="btn-secondary btn-sm" @onclick="GoNext" disabled="@(_nextChapterId is null)">Следующая →</button>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid BookId { get; set; }
+    [Parameter] public Guid ChapterId { get; set; }
+
+    private enum ViewMode { Original, Translation }
+
+    private ChapterDetailsDto? _chapter;
+    private TranslationDto? _translation;
+    private bool _loading = true;
+    private string? _error;
+    private ViewMode _viewMode = ViewMode.Original;
+    private Guid? _prevChapterId;
+    private Guid? _nextChapterId;
+
+    private bool HasTranslation =>
+        _translation?.Status == "Completed" && !string.IsNullOrEmpty(_translation.TranslatedText);
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _chapter = await Api.GetChapterAsync(BookId, ChapterId);
+            if (_chapter is null) { _error = "Глава не найдена."; return; }
+
+            try { _translation = await Api.GetTranslationAsync(ChapterId); }
+            catch (ApiException ex) when (ex.StatusCode == 404) { _translation = null; }
+
+            _viewMode = HasTranslation ? ViewMode.Translation : ViewMode.Original;
+
+            var book = await Api.GetBookAsync(BookId);
+            if (book is not null)
+            {
+                var ordered = book.Chapters.OrderBy(c => c.Number).ToList();
+                var idx = ordered.FindIndex(c => c.Id == ChapterId);
+                _prevChapterId = idx > 0 ? ordered[idx - 1].Id : null;
+                _nextChapterId = idx >= 0 && idx < ordered.Count - 1 ? ordered[idx + 1].Id : null;
+            }
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _loading = false; }
+    }
+
+    private void GoPrev()
+    {
+        if (_prevChapterId is not null) Nav.NavigateTo($"/books/{BookId}/read/{_prevChapterId.Value}");
+    }
+
+    private void GoNext()
+    {
+        if (_nextChapterId is not null) Nav.NavigateTo($"/books/{BookId}/read/{_nextChapterId.Value}");
+    }
+}

@@ -1,0 +1,114 @@
+﻿@page "/import"
+@inject ApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<h1 class="mb-6 text-2xl font-bold text-gray-900">Импорт книги</h1>
+
+@if (!Auth.IsAdmin)
+{
+    <div class="error-box">Только для администратора.</div>
+}
+else
+{
+    <div class="card max-w-2xl p-6">
+        <EditForm Model="@_model" OnValidSubmit="Submit">
+            <div class="space-y-4">
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-gray-600">Файл (FB2 или TXT)</label>
+                    <InputFile OnChange="OnFileChange" accept=".fb2,.txt" class="block w-full text-sm text-gray-500 file:mr-4 file:rounded-lg file:border-0 file:bg-blue-50 file:px-4 file:py-2 file:text-sm file:font-medium file:text-blue-700 hover:file:bg-blue-100" />
+                    @if (_fileName is not null)
+                    {
+                        <p class="mt-1 text-xs text-gray-500">Выбран: <strong>@_fileName</strong> (@_model.SourceFormat)</p>
+                    }
+                </div>
+
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-gray-600">Название</label>
+                    <InputText class="input" @bind-Value="_model.Title" />
+                </div>
+
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-gray-600">Автор (опционально)</label>
+                    <InputText class="input" @bind-Value="_model.Author" />
+                </div>
+
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-gray-600">Язык оригинала</label>
+                        <InputSelect class="select w-full" @bind-Value="_model.OriginalLanguage">
+                            <option value="zh">Китайский (zh)</option>
+                            <option value="en">Английский (en)</option>
+                            <option value="ja">Японский (ja)</option>
+                            <option value="ko">Корейский (ko)</option>
+                        </InputSelect>
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-gray-600">Язык перевода</label>
+                        <InputSelect class="select w-full" @bind-Value="_model.TargetLanguage">
+                            <option value="ru">Русский (ru)</option>
+                        </InputSelect>
+                    </div>
+                </div>
+
+                @if (_model.SourceFormat == "Txt")
+                {
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-gray-600">Regex для разбиения (опционально)</label>
+                        <InputText class="input" @bind-Value="_model.SplitRule" placeholder="по умолчанию: Глава N | Chapter N | 第N章" />
+                    </div>
+                }
+            </div>
+
+            @if (_error is not null)
+            {
+                <div class="error-box mt-4">@_error</div>
+            }
+
+            <button type="submit" class="btn-primary mt-6" disabled="@_loading">
+                @(_loading ? "Загрузка..." : "Загрузить")
+            </button>
+        </EditForm>
+    </div>
+}
+
+@code {
+    private readonly CreateBookRequest _model = new()
+    {
+        OriginalLanguage = "zh",
+        TargetLanguage = "ru",
+        SourceFormat = "Fb2"
+    };
+
+    private IBrowserFile? _file;
+    private string? _fileName;
+    private string? _error;
+    private bool _loading;
+
+    private void OnFileChange(InputFileChangeEventArgs e)
+    {
+        _file = e.File;
+        _fileName = _file.Name;
+        _model.SourceFormat = _fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? "Txt" : "Fb2";
+        if (string.IsNullOrWhiteSpace(_model.Title))
+            _model.Title = Path.GetFileNameWithoutExtension(_fileName);
+    }
+
+    private async Task Submit()
+    {
+        if (_file is null) { _error = "Выберите файл"; return; }
+
+        _loading = true;
+        _error = null;
+        try
+        {
+            var bookId = await Api.ImportBookAsync(
+                _model,
+                () => _file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024),
+                _file.Name);
+            Nav.NavigateTo($"/books/{bookId}");
+        }
+        catch (Exception ex) { _error = "Ошибка импорта: " + ex.Message; }
+        finally { _loading = false; }
+    }
+}

@@ -1,0 +1,174 @@
+﻿@page "/audit"
+@inject ApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<h1 class="mb-6 text-2xl font-bold text-gray-900">Аудит</h1>
+
+@if (!Auth.IsAuthenticated)
+{
+    <p class="text-gray-500">Требуется вход...</p>
+}
+else if (!Auth.IsAdmin)
+{
+    <div class="error-box">Только для администратора.</div>
+}
+else
+{
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+        <input class="input max-w-[220px]" type="text" placeholder="EntityType"
+               value="@_entityType"
+               @onchange="e => { _entityType = e.Value?.ToString() ?? string.Empty ; _page = 1; _ = LoadAsync(); }" />
+        <input class="input max-w-[220px]" type="text" placeholder="Action"
+               value="@_action"
+               @onchange="e => { _action = e.Value?.ToString() ?? string.Empty ; _page = 1; _ = LoadAsync(); }" />
+        <input class="input max-w-[260px]" type="text" placeholder="UserId (GUID)"
+               value="@_userIdText"
+               @onchange="e => { _userIdText = e.Value?.ToString() ?? string.Empty ; _userId = Guid.TryParse(_userIdText, out var g) ? g : null; _page = 1; _ = LoadAsync(); }" />
+        <input class="input max-w-[260px]" type="text" placeholder="EntityId (GUID)"
+               value="@_entityIdText"
+               @onchange="e => { _entityIdText = e.Value?.ToString() ?? string.Empty ; _entityId = Guid.TryParse(_entityIdText, out var g) ? g : null; _page = 1; _ = LoadAsync(); }" />
+        <select class="select"
+                value="@(_pageSize.ToString())"
+                @onchange="e => { _pageSize = int.Parse(e.Value!.ToString()!); _page = 1; _ = LoadAsync(); }">
+            <option value="20">20 / стр.</option>
+            <option value="50">50 / стр.</option>
+            <option value="100">100 / стр.</option>
+        </select>
+        <button class="btn-secondary btn-sm" @onclick="LoadAsync" disabled="@_loading">🔄 Обновить</button>
+        @if (!string.IsNullOrWhiteSpace(_entityType) || !string.IsNullOrWhiteSpace(_action)
+             || _userId is not null || _entityId is not null)
+        {
+            <button class="btn-secondary btn-sm" @onclick="ClearFilters">Сбросить</button>
+        }
+    </div>
+
+    @if ((_userIdText is not null && _userIdText.Length > 0 && _userId is null)
+         || (_entityIdText is not null && _entityIdText.Length > 0 && _entityId is null))
+    {
+        <div class="error-box mb-4">UserId/EntityId должны быть корректными GUID.</div>
+    }
+
+    @if (_error is not null)
+    {
+        <div class="error-box mb-4">@_error</div>
+    }
+
+    @if (_loading && _result is null)
+    {
+        <div class="card p-8 text-center text-gray-500">Загрузка...</div>
+    }
+    else if (_result is not null && _result.Items.Count == 0)
+    {
+        <div class="card p-8 text-center text-gray-500">Событий не найдено.</div>
+    }
+    else if (_result is not null)
+    {
+        <div class="card overflow-hidden">
+            <table class="table-base">
+                <thead>
+                    <tr>
+                        <th>Время</th>
+                        <th>User</th>
+                        <th>EntityType</th>
+                        <th>EntityId</th>
+                        <th>Action</th>
+                        <th>Payload</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var ev in _result.Items)
+                    {
+                        <tr>
+                            <td class="whitespace-nowrap text-xs">@ev.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
+                            <td class="font-mono text-xs">@(ev.UserId?.ToString()[..8] ?? "—")</td>
+                            <td>@ev.EntityType</td>
+                            <td class="font-mono text-xs" title="@ev.EntityId">@(ev.EntityId.Length > 12 ? ev.EntityId[..12] + "…" : ev.EntityId)</td>
+                            <td><span class="badge badge-gray">@ev.Action</span></td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(ev.PayloadJson))
+                                {
+                                    <details>
+                                        <summary class="cursor-pointer text-xs text-gray-500">@(ev.PayloadJson.Length > 60 ? ev.PayloadJson[..60] + "…" : ev.PayloadJson)</summary>
+                                        <pre class="mt-1 whitespace-pre-wrap rounded bg-gray-50 p-2 text-xs">@ev.PayloadJson</pre>
+                                    </details>
+                                }
+                                else
+                                {
+                                    <span class="hint-text">—</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="pager">
+            <button class="btn-secondary btn-sm" @onclick="() => GoToPage(_page - 1)" disabled="@(_page <= 1 || _loading)">← Назад</button>
+            <span>Стр. @_page из @TotalPages · всего @_result.Total</span>
+            <button class="btn-secondary btn-sm" @onclick="() => GoToPage(_page + 1)" disabled="@(_page >= TotalPages || _loading)">Вперёд →</button>
+        </div>
+    }
+}
+
+@code {
+    private PagedResult<AuditEventDto>? _result;
+    private bool _loading = true;
+    private string? _error;
+
+    private int _page = 1;
+    private int _pageSize = 50;
+    private string _entityType = "";
+    private string _action = "";
+    private Guid? _userId;
+    private string? _userIdText;
+    private Guid? _entityId;
+    private string? _entityIdText;
+
+    private int TotalPages => _result is null || _result.PageSize == 0
+        ? 1 : Math.Max(1, (int)Math.Ceiling(_result.Total / (double)_result.PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        if (!Auth.IsAdmin) return;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _result = await Api.GetAuditAsync(
+                _page, _pageSize,
+                _userId,
+                string.IsNullOrWhiteSpace(_entityType) ? null : _entityType,
+                _entityId,
+                string.IsNullOrWhiteSpace(_action) ? null : _action);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _loading = false; }
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > TotalPages) return;
+        _page = page;
+        _ = LoadAsync();
+    }
+
+    private void ClearFilters()
+    {
+        _entityType = "";
+        _action = "";
+        _userId = null;
+        _userIdText = null;
+        _entityId = null;
+        _entityIdText = null;
+        _page = 1;
+        _ = LoadAsync();
+    }
+}

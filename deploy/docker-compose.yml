@@ -1,0 +1,138 @@
+name: aibookreader
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aibr-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "9901:5432"              # было 5432:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [aibr]
+
+  redis:
+    image: redis:7-alpine
+    container_name: aibr-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "9902:6379"              # было 6379:6379
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [aibr]
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: aibr-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    ports:
+      - "9903:5672"              # AMQP, было 5672:5672
+      - "9904:15672"             # management UI, было 15672:15672
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [aibr]
+
+  backend:
+    build:
+      context: ..
+      dockerfile: src/AIBookReader.Api/Dockerfile
+    container_name: aibr-backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Redis__ConnectionString: redis:6379
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__User: ${RABBITMQ_USER}
+      RabbitMQ__Pass: ${RABBITMQ_PASS}
+      Jwt__Key: ${JWT_KEY}
+      Jwt__Issuer: AIBookReader
+      Jwt__Audience: AIBookReader
+      Jwt__AccessTokenLifetimeMinutes: "60"
+    ports:
+      - "9910:8080"              # было 8080:8080
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks: [aibr]
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/AIBookReader.Front/Dockerfile
+    container_name: aibr-frontend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ApiBaseUrl: http://backend:8080
+    ports:
+      - "9911:8080"              # было 8081:8080
+    depends_on:
+      - backend
+    networks: [aibr]
+    volumes:
+      - frontend-dataprotection:/root/.aspnet/DataProtection-Keys
+
+  ai-worker:
+    build:
+      context: ..
+      dockerfile: ai-worker/AIBookReader.AiWorker/Dockerfile
+    container_name: aibr-ai-worker
+    environment:
+      RabbitMQ__Host: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__User: ${RABBITMQ_USER}
+      RabbitMQ__Pass: ${RABBITMQ_PASS}
+      Ollama__BaseUrl: http://127.0.0.1:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL}
+      Redis__ConnectionString: redis:6379
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_MAX_LOADED_MODELS: 1
+      OLLAMA_KEEP_ALIVE: 24h
+
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      - "9912:8080"
+      - "9913:11434"
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks: [aibr]
+
+networks:
+  aibr:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+  ollama_models:
+  frontend-dataprotection:

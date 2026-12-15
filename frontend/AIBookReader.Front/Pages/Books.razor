@@ -1,0 +1,296 @@
+﻿@page "/books"
+@implements IDisposable
+@inject ApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+@inject SignalRService Hub
+@inject IJSRuntime JS
+
+<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <h1 class="text-2xl font-bold text-gray-900">Книги</h1>
+    @if (Auth.IsAdmin)
+    {
+        <a class="btn-primary" href="/import">+ Импортировать книгу</a>
+    }
+</div>
+
+<div class="mb-4 flex flex-wrap items-center gap-3">
+    <input class="input max-w-xs" type="text" placeholder="Поиск по названию/автору…"
+           value="@_search"
+           @onchange="e => { _search = e.Value?.ToString() ?? string.Empty ; _page = 1; _ = LoadAsync(); }" />
+
+    <select class="select"
+            value="@(_status ?? string.Empty)"
+            @onchange="e => { _status = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value.ToString(); _page = 1; _ = LoadAsync(); }">
+        <option value="">Все статусы</option>
+        <option value="Draft">Draft</option>
+        <option value="Ready">Ready</option>
+        <option value="Translating">Translating</option>
+        <option value="PartiallyTranslated">PartiallyTranslated</option>
+        <option value="Translated">Translated</option>
+        <option value="Failed">Failed</option>
+    </select>
+
+    <select class="select"
+            value="@(_pageSize.ToString())"
+            @onchange="e => { _pageSize = int.Parse(e.Value!.ToString()!); _page = 1; _ = LoadAsync(); }">
+        <option value="10">10 / стр.</option>
+        <option value="20">20 / стр.</option>
+        <option value="50">50 / стр.</option>
+        <option value="100">100 / стр.</option>
+    </select>
+
+    @if (!string.IsNullOrWhiteSpace(_search) || _status is not null)
+    {
+        <button class="btn-secondary" @onclick="ClearFilters">Сбросить</button>
+    }
+</div>
+
+@if (_loading && _result is null)
+{
+    <div class="card p-8 text-center text-gray-500">Загрузка...</div>
+}
+else if (_result is not null && _result.Items.Count == 0)
+{
+    <div class="card p-8 text-center text-gray-500">Книг не найдено.</div>
+}
+else if (_result is not null)
+{
+    <div class="card overflow-hidden">
+        <table class="table-base">
+            <thead>
+                <tr>
+                    <th class="cursor-pointer select-none" @onclick='() => SortBy("title")'>Название @SortMark("title")</th>
+                    <th class="cursor-pointer select-none" @onclick='() => SortBy("author")'>Автор @SortMark("author")</th>
+                    <th>Языки</th>
+                    <th>Формат</th
+                    <th>Глав</th>
+                    <th>Статус</th>
+                    <th class="cursor-pointer select-none" @onclick='() => SortBy(" createdAt ")'>Загружено @SortMark("createdAt")</th>
+                    <th>Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var b in _result.Items)
+                {
+                    <tr>
+                        <td class="font-medium text-gray-900">@b.Title</td>
+                        <td>@b.Author</td>
+                        <td>@b.OriginalLanguage → @b.TargetLanguage</td>
+                        <td>@b.SourceFormat</td>
+                        <td>@b.TotalChapters</td>
+                        <td><span class="badge @StatusClass(b.Status)">@b.Status</span></td>
+                        <td class="whitespace-nowrap">@b.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <a class="link" href="@($"/books/{b.Id}")">Открыть →</a>
+                                @if (Auth.IsAdmin)
+                                {
+                                    <button class="btn-secondary btn-sm" @onclick="() => BeginEdit(b)">Редактировать</button>
+                                    <button class="btn-danger btn-sm" @onclick="() => Delete(b)">Удалить</button>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+
+                    @if (_editingId == b.Id && _editModel is not null)
+                    {
+                        <tr>
+                            <td colspan="8" class="bg-gray-50">
+                                <EditForm Model="@_editModel" OnValidSubmit="SaveEdit">
+                                    <div class="grid gap-4 p-4 sm:grid-cols-2">
+                                        <div>
+                                            <label class="mb-1 block text-xs font-medium text-gray-600">Название</label>
+                                            <InputText class="input" @bind-Value="_editModel.Title" />
+                                        </div>
+                                        <div>
+                                            <label class="mb-1 block text-xs font-medium text-gray-600">Автор</label>
+                                            <InputText class="input" @bind-Value="_editModel.Author" />
+                                        </div>
+                                        <div>
+                                            <label class="mb-1 block text-xs font-medium text-gray-600">Язык оригинала</label>
+                                            <InputSelect class="select w-full" @bind-Value="_editModel.OriginalLanguage">
+                                                <option value="zh">Китайский (zh)</option>
+                                                <option value="en">Английский (en)</option>
+                                                <option value="ja">Японский (ja)</option>
+                                                <option value="ko">Корейский (ko)</option>
+                                            </InputSelect>
+                                        </div>
+                                        <div>
+                                            <label class="mb-1 block text-xs font-medium text-gray-600">Язык перевода</label>
+                                            <InputSelect class="select w-full" @bind-Value="_editModel.TargetLanguage">
+                                                <option value="ru">Русский (ru)</option>
+                                            </InputSelect>
+                                        </div>
+                                    </div>
+                                    <div class="flex gap-3 px-4 pb-4">
+                                        <button type="submit" class="btn-primary btn-sm" disabled="@_saving">Сохранить</button>
+                                        <button type="button" class="btn-secondary btn-sm" @onclick="CancelEdit">Отмена</button>
+                                    </div>
+                                </EditForm>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="pager">
+        <button class="btn-secondary btn-sm" @onclick="() => GoToPage(_page - 1)" disabled="@(_page <= 1 || _loading)">← Назад</button>
+        <span>Стр. @_page из @TotalPages · всего @_result.Total</span>
+        <button class="btn-secondary btn-sm" @onclick="() => GoToPage(_page + 1)" disabled="@(_page >= TotalPages || _loading)">Вперёд →</button>
+    </div>
+}
+
+@if (_error is not null)
+{
+    <div class="error-box mt-4">@_error</div>
+}
+
+@code {
+    private PagedResult<BookListItemDto>? _result;
+    private bool _loading = true;
+    private string? _error;
+
+    private int _page = 1;
+    private int _pageSize = 20;
+    private string _search = "";
+    private string? _status;
+    private string _sortBy = "createdAt";
+    private bool _sortDesc = true;
+
+    private Guid? _editingId;
+    private UpdateBookRequest? _editModel;
+    private bool _saving;
+
+    private int TotalPages =>
+        _result is null || _result.PageSize == 0
+            ? 1
+            : Math.Max(1, (int)Math.Ceiling(_result.Total / (double)_result.PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        Hub.BookStatusChanged += OnBookStatusChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _result = await Api.GetBooksAsync(_page, _pageSize, _search, _status, _sortBy, _sortDesc);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void GoToPage(int page)
+    {
+        if (page < 1 || page > TotalPages) return;
+        _page = page;
+        _ = LoadAsync();
+    }
+
+    private void ClearFilters()
+    {
+        _search = "";
+        _status = null;
+        _page = 1;
+        _ = LoadAsync();
+    }
+
+    private void SortBy(string field)
+    {
+        if (_sortBy == field) _sortDesc = !_sortDesc;
+        else
+        {
+            _sortBy = field;
+            _sortDesc = field == "createdAt";
+        }
+        _page = 1;
+        _ = LoadAsync();
+    }
+
+    private string SortMark(string field) =>
+        _sortBy != field ? "" : (_sortDesc ? " ▼" : " ▲");
+
+    private string StatusClass(string status) => status switch
+    {
+        "Ready" => "badge-blue",
+        "Translating" or "PartiallyTranslated" => "badge-yellow",
+        "Translated" => "badge-green",
+        "Failed" => "badge-red",
+        _ => "badge-gray"
+    };
+
+    private void OnBookStatusChanged(Guid bookId)
+    {
+        _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+    }
+
+    private void BeginEdit(BookListItemDto b)
+    {
+        _editingId = b.Id;
+        _editModel = new UpdateBookRequest
+        {
+            Title = b.Title,
+            Author = b.Author,
+            OriginalLanguage = b.OriginalLanguage,
+            TargetLanguage = b.TargetLanguage
+        };
+        _error = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        _editModel = null;
+    }
+
+    private async Task SaveEdit()
+    {
+        if (_editingId is null || _editModel is null) return;
+        _saving = true;
+        _error = null;
+        try
+        {
+            await Api.UpdateBookAsync(_editingId.Value, _editModel);
+            CancelEdit();
+            await LoadAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _saving = false; }
+    }
+
+    private async Task Delete(BookListItemDto b)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", $"Удалить книгу «{b.Title}»?"))
+            return;
+
+        _error = null;
+        try
+        {
+            await Api.DeleteBookAsync(b.Id);
+            if (_editingId == b.Id) CancelEdit();
+            await LoadAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+    }
+
+    public void Dispose() => Hub.BookStatusChanged -= OnBookStatusChanged;
+}

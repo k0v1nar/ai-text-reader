@@ -1,0 +1,11 @@
+<Solution>
+  <Project Path="ai-worker/AIBookReader.AiWorker/AIBookReader.AiWorker.csproj" />
+  <Project Path="frontend/AIBookReader.Front/AIBookReader.Front.csproj" />
+  <Project Path="src/AIBookReader.Api/AIBookReader.Api.csproj" />
+  <Project Path="src/AIBookReader.Application/AIBookReader.Application.csproj" />
+  <Project Path="src/AIBookReader.Contracts.Http/AIBookReader.Contracts.Http.csproj" />
+  <Project Path="src/AIBookReader.Contracts/AIBookReader.Contracts.csproj" />
+  <Project Path="src/AIBookReader.Domain/AIBookReader.Domain.csproj" />
+  <Project Path="src/AIBookReader.Infrastructure/AIBookReader.Infrastructure.csproj" />
+  <Project Path="tests/AIBookReader.Tests/AIBookReader.Tests.csproj" />
+</Solution>

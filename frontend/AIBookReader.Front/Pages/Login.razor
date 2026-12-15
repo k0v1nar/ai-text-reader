@@ -1,0 +1,62 @@
+﻿@page "/login"
+@inject ApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<div class="flex min-h-[70vh] items-center justify-center">
+    <div class="card w-full max-w-md p-8">
+        <h1 class="mb-6 text-center text-xl font-bold text-gray-900">Вход в AI Book Reader</h1>
+
+        <EditForm Model="@_model" OnValidSubmit="HandleLogin">
+            <div class="space-y-4">
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-gray-600">Имя пользователя</label>
+                    <InputText class="input" @bind-Value="_model.Username" />
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-gray-600">Пароль</label>
+                    <InputText class="input" type="password" @bind-Value="_model.Password" />
+                </div>
+            </div>
+
+            @if (_error is not null)
+            {
+                <div class="error-box mt-4">@_error</div>
+            }
+
+            <button type="submit" class="btn-primary mt-6 w-full" disabled="@_loading">
+                @(_loading ? "Вход..." : "Войти")
+            </button>
+        </EditForm>
+
+        <p class="mt-4 text-center text-xs text-gray-500">
+            Демо: <code class="rounded bg-gray-100 px-1">admin/admin123!</code> · <code class="rounded bg-gray-100 px-1">reader/reader123!</code>
+        </p>
+    </div>
+</div>
+
+@code {
+    private readonly LoginRequest _model = new() { Username = "admin" };
+    private string? _error;
+    private bool _loading;
+
+    protected override void OnInitialized()
+    {
+        if (Auth.IsAuthenticated) Nav.NavigateTo("/books", replace: true);
+    }
+
+    private async Task HandleLogin()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            var resp = await Api.LoginAsync(_model);
+            await Auth.SetAuthAsync(resp);
+            Nav.NavigateTo("/books");
+        }
+        catch (ApiException ex) when (ex.StatusCode == 401) { _error = "Неверный логин или пароль"; }
+        catch (Exception ex) { _error = "Ошибка: " + ex.Message; }
+        finally { _loading = false; }
+    }
+}
